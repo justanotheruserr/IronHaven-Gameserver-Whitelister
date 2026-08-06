@@ -1,0 +1,30 @@
+{
+  "name": "gatekeeper-ip-whitelister",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A self-hosted IP whitelister for Windows game servers",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/justanotheruserr/IronHaven-Gameserver-Whitelister.git"
+  },
+  "bugs": {
+    "url": "https://github.com/justanotheruserr/IronHaven-Gameserver-Whitelister/issues"
+  },
+  "homepage": "https://github.com/justanotheruserr/IronHaven-Gameserver-Whitelister#readme",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env server.js",
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --test tests/server.test.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.2.0",
+    "express": "^5.1.0",
+    "multer": "^2.0.2",
+    "sharp": "^0.35.3"
+  }
+}

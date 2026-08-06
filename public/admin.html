@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <meta name="theme-color" content="#080d13">
+    <title>Gatekeeper | Admin console</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/admin.js" defer></script>
+  </head>
+  <body class="admin-page">
+    <div class="noise" aria-hidden="true"></div>
+
+    <main class="login-view" id="login-view">
+      <section class="login-card" aria-labelledby="login-title">
+        <a class="brand" href="/">
+          <span class="brand-mark" aria-hidden="true"><span></span></span>
+          <span class="brand-copy"><strong>Gatekeeper</strong><small>CONTROL PLANE</small></span>
+        </a>
+        <p class="eyebrow"><span>AUTHORIZED OPERATORS</span><b>◆</b></p>
+        <h1 id="login-title">Admin console</h1>
+        <p class="login-copy">Manage access rules and tune the public gateway.</p>
+        <form id="login-form">
+          <label class="field-label" for="admin-username">Username</label>
+          <input id="admin-username" name="username" autocomplete="username" required>
+          <label class="field-label" for="admin-password">Password</label>
+          <input id="admin-password" name="password" type="password" autocomplete="current-password" required>
+          <button class="primary-button" type="submit"><span>Enter console</span><i aria-hidden="true">→</i></button>
+          <div class="form-message" id="login-message" role="status" aria-live="polite"></div>
+        </form>
+        <a class="back-link" href="/">← Return to public gateway</a>
+      </section>
+    </main>
+
+    <div class="admin-shell" id="admin-shell" hidden>
+      <aside class="admin-sidebar">
+        <a class="brand" href="/admin">
+          <span class="brand-mark" aria-hidden="true"><span></span></span>
+          <span class="brand-copy"><strong>Gatekeeper</strong><small>CONTROL PLANE</small></span>
+        </a>
+        <nav class="admin-nav" aria-label="Admin sections">
+          <a href="#overview" class="active"><span>⌁</span> Overview</a>
+          <a href="#landing-editor"><span>✦</span> Landing page</a>
+          <a href="#network"><span>⌬</span> Network rules</a>
+          <a href="#whitelists"><span>◎</span> Whitelists</a>
+          <a href="#security"><span>◇</span> Security</a>
+        </nav>
+        <div class="sidebar-bottom">
+          <a href="/" target="_blank" rel="noopener">View public gateway <span>↗</span></a>
+          <button id="logout-button" type="button">Sign out</button>
+        </div>
+      </aside>
+
+      <main class="admin-content">
+        <header class="admin-topbar">
+          <div>
+            <p class="eyebrow"><span>SERVER OPERATIONS</span><b id="firewall-mode">-</b></p>
+            <h1>Access control</h1>
+          </div>
+          <div class="admin-identity">
+            <span class="identity-dot"></span>
+            <div><strong id="admin-name">admin</strong><small>Administrator</small></div>
+          </div>
+        </header>
+
+        <div class="admin-message" id="admin-message" role="status" aria-live="polite"></div>
+
+        <section id="overview" class="admin-section">
+          <div class="section-heading">
+            <div><span class="step-label">SYSTEM PULSE</span><h2>Today at a glance</h2></div>
+            <button class="refresh-button" id="refresh-overview" type="button">Refresh <span>↻</span></button>
+          </div>
+          <div class="stats-grid">
+            <article class="stat-card stat-featured"><span>ACTIVE ROUTES</span><strong id="stat-active">0</strong><small>currently allowed</small></article>
+            <article class="stat-card"><span>ADDED TODAY</span><strong id="stat-today">0</strong><small>new whitelist entries</small></article>
+            <article class="stat-card"><span>EXPIRING SOON</span><strong id="stat-expiring">0</strong><small>within 30 minutes</small></article>
+            <article class="stat-card"><span>FIREWALL MODE</span><strong class="mode-value" id="stat-mode">-</strong><small id="mode-description">checking host</small></article>
+          </div>
+        </section>
+
+        <section id="landing-editor" class="admin-section panel-section">
+          <div class="section-heading">
+            <div><span class="step-label">PUBLIC EXPERIENCE</span><h2>Landing page</h2></div>
+            <span class="unsaved-label" id="unsaved-label">CHANGES SAVE TO DATABASE</span>
+          </div>
+          <div class="editor-grid">
+            <form id="content-form" class="settings-form">
+              <div class="two-columns">
+                <label><span class="field-label">Server name</span><input name="server_name" maxlength="60" required></label>
+                <label><span class="field-label">Status label</span><input name="status_label" maxlength="50" required></label>
+              </div>
+              <label><span class="field-label">Main headline</span><input name="headline" maxlength="100" required></label>
+              <label><span class="field-label">Body copy</span><textarea name="body" rows="4" maxlength="1200" required></textarea></label>
+              <label><span class="field-label">Footer note</span><input name="footer" maxlength="180" required></label>
+              <div class="two-columns color-row">
+                <label><span class="field-label">Accent color</span><input name="primary_color" type="color"></label>
+                <label><span class="field-label">Logo image</span><input id="logo-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+              </div>
+              <div class="form-actions"><button class="primary-button compact" type="submit"><span>Save landing page</span><i>→</i></button><button class="secondary-button" id="upload-logo" type="button">Upload logo</button></div>
+            </form>
+            <aside class="mini-preview">
+              <div class="preview-browser"><i></i><i></i><i></i><span>PUBLIC GATEWAY</span></div>
+              <div class="preview-body">
+                <div class="preview-brand" id="preview-logo"><span class="brand-mark"><span></span></span><strong id="preview-server-name">Ironhaven</strong></div>
+                <p>IP ACCESS PROTOCOL</p>
+                <h3 id="preview-headline">Your route into the realm</h3>
+                <span id="preview-copy">Confirm you are human and we will open a temporary path through the server firewall.</span>
+                <button type="button" tabindex="-1">WHITELIST THIS IP →</button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section id="network" class="admin-section panel-section">
+          <div class="section-heading"><div><span class="step-label">RULE BEHAVIOR</span><h2>Network settings</h2></div></div>
+          <form id="network-form" class="settings-form network-form">
+            <label><span class="field-label">Whitelist duration</span><div class="unit-input"><input name="whitelist_duration_minutes" type="number" min="1" max="43200" required><span>minutes</span></div></label>
+            <label><span class="field-label">Game ports</span><input name="game_ports" placeholder="25565,27015-27020" required><small>Comma separated ports or ranges</small></label>
+            <label><span class="field-label">Protocols</span><select name="protocols"><option value="TCP,UDP">TCP + UDP</option><option value="TCP">TCP only</option><option value="UDP">UDP only</option></select></label>
+            <label><span class="field-label">Maximum active routes</span><input name="max_active_whitelists" type="number" min="1" max="100000" required></label>
+            <label class="toggle-row"><span><strong>Accept new whitelist requests</strong><small>Pause the public form without removing current routes.</small></span><input name="whitelisting_enabled" type="checkbox"><i></i></label>
+            <div class="form-actions"><button class="primary-button compact" type="submit"><span>Save network rules</span><i>→</i></button></div>
+          </form>
+        </section>
+
+        <section id="whitelists" class="admin-section panel-section table-section">
+          <div class="section-heading"><div><span class="step-label">RECENT ROUTES</span><h2>Whitelist records</h2></div><span id="record-count" class="record-count">0 RECORDS</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Player</th><th>IP address</th><th>Added</th><th>Expires</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody id="whitelist-rows"></tbody>
+            </table>
+            <div class="empty-state" id="whitelist-empty" hidden><span>◎</span><strong>No routes recorded yet</strong><p>New player whitelist requests will appear here.</p></div>
+          </div>
+          <div class="danger-zone">
+            <div><span class="danger-icon">!</span><div><strong>Clear every active whitelist</strong><p>Removes all Gatekeeper firewall rules and revokes their database records.</p></div></div>
+            <button class="danger-button" id="clear-all-button" type="button">Clear all whitelists</button>
+          </div>
+          <div class="clear-confirm" id="clear-confirm" hidden>
+            <label for="clear-confirmation">Type <strong>CLEAR ALL</strong> to confirm</label>
+            <input id="clear-confirmation" autocomplete="off">
+            <button class="danger-button" id="confirm-clear" type="button">Remove every route</button>
+            <button class="secondary-button" id="cancel-clear" type="button">Cancel</button>
+          </div>
+        </section>
+
+        <section id="security" class="admin-section panel-section security-grid">
+          <div>
+            <div class="section-heading"><div><span class="step-label">CREDENTIALS</span><h2>Change password</h2></div></div>
+            <form id="password-form" class="settings-form">
+              <label><span class="field-label">Current password</span><input name="currentPassword" type="password" autocomplete="current-password" required></label>
+              <label><span class="field-label">New password</span><input name="newPassword" type="password" minlength="12" autocomplete="new-password" required><small>Use at least 12 characters.</small></label>
+              <button class="primary-button compact" type="submit"><span>Update password</span><i>→</i></button>
+            </form>
+          </div>
+          <div>
+            <div class="section-heading"><div><span class="step-label">AUDIT TRAIL</span><h2>Recent events</h2></div></div>
+            <div class="audit-list" id="audit-list"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

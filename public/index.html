@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Secure temporary IP access for a private game server.">
+    <meta name="theme-color" content="#080d13">
+    <title>Gatekeeper | Server whitelist</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body class="landing-page">
+    <div class="noise" aria-hidden="true"></div>
+    <header class="site-header shell">
+      <a class="brand" href="/" aria-label="Gatekeeper home">
+        <span class="brand-mark" aria-hidden="true"><span></span></span>
+        <span class="brand-copy">
+          <strong data-setting="serverName">Ironhaven</strong>
+          <small>ACCESS CONTROL</small>
+        </span>
+      </a>
+      <div class="header-actions">
+        <span class="network-status"><i></i><span data-setting="statusLabel">Whitelist gateway online</span></span>
+        <a class="text-link" href="/admin">Admin console <span aria-hidden="true">↗</span></a>
+      </div>
+    </header>
+
+    <main class="landing-main shell">
+      <section class="hero-copy" aria-labelledby="hero-title">
+        <p class="eyebrow"><span>IP ACCESS PROTOCOL</span><b>01</b></p>
+        <h1 id="hero-title" data-setting="headline">Your route into the realm</h1>
+        <p class="hero-body" data-setting="body">Confirm you are human and we will open a temporary path through the server firewall for your current IP address.</p>
+
+        <div class="access-facts" aria-label="Access details">
+          <div>
+            <span>DETECTED ADDRESS</span>
+            <strong id="detected-ip">Detecting…</strong>
+          </div>
+          <div>
+            <span>ACCESS WINDOW</span>
+            <strong id="duration-label">2 hours</strong>
+          </div>
+          <div>
+            <span>ROUTE TYPE</span>
+            <strong>IP bound</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="gate-panel" aria-labelledby="gate-title">
+        <div class="gate-panel-top">
+          <div>
+            <span class="step-label">SECURE ENTRY</span>
+            <h2 id="gate-title">Open my route</h2>
+          </div>
+          <span class="panel-code">GK / 01</span>
+        </div>
+
+        <form id="whitelist-form" novalidate>
+          <label class="field-label" for="nickname">Player handle</label>
+          <div class="input-shell">
+            <span aria-hidden="true">@</span>
+            <input id="nickname" name="nickname" minlength="2" maxlength="24" autocomplete="nickname" placeholder="Your in-game name" required>
+          </div>
+
+          <div class="challenge-heading">
+            <div>
+              <span class="field-label">Human check</span>
+              <p>Read the five segmented digits.</p>
+            </div>
+            <button class="refresh-button" id="refresh-captcha" type="button">New sequence <span aria-hidden="true">↻</span></button>
+          </div>
+
+          <div class="captcha-frame" id="captcha-frame" aria-live="polite">
+            <div class="captcha-loading">
+              <span></span><span></span><span></span>
+            </div>
+          </div>
+
+          <label class="field-label" for="captcha-answer">Security sequence</label>
+          <input class="sequence-input" id="captcha-answer" name="captchaAnswer" inputmode="numeric" pattern="[0-9]{5}" minlength="5" maxlength="5" autocomplete="off" placeholder="0 0 0 0 0" required aria-describedby="captcha-help">
+          <p class="field-help" id="captcha-help">One attempt uses one sequence. It expires after two minutes.</p>
+
+          <div class="honeypot" aria-hidden="true">
+            <label for="website">Website</label>
+            <input id="website" name="website" tabindex="-1" autocomplete="off">
+          </div>
+
+          <button class="primary-button" id="submit-button" type="submit">
+            <span>Whitelist this IP</span>
+            <i aria-hidden="true">→</i>
+          </button>
+          <div class="form-message" id="form-message" role="status" aria-live="polite"></div>
+        </form>
+
+        <section class="access-receipt" id="access-receipt" hidden aria-live="polite">
+          <div class="receipt-check" aria-hidden="true">✓</div>
+          <p class="step-label">ROUTE CONFIRMED</p>
+          <h2>You are cleared to connect.</h2>
+          <p>The firewall now accepts game traffic from <strong id="receipt-ip"></strong>.</p>
+          <div class="receipt-time">
+            <span>ACCESS EXPIRES IN</span>
+            <strong id="receipt-countdown">--:--:--</strong>
+          </div>
+          <button class="secondary-button" id="receipt-reset" type="button">Done</button>
+        </section>
+      </section>
+
+      <aside class="route-visual" aria-label="Firewall route visualization">
+        <div class="radar-grid" aria-hidden="true">
+          <div class="orbit orbit-one"></div>
+          <div class="orbit orbit-two"></div>
+          <div class="route-line"></div>
+          <div class="route-node node-in"><i></i><span>YOU</span></div>
+          <div class="route-node node-core">
+            <div class="core-ring"><span class="brand-mark"><span></span></span></div>
+            <strong>GATE</strong>
+          </div>
+          <div class="route-node node-out"><i></i><span>SERVER</span></div>
+          <span class="pulse pulse-one"></span>
+          <span class="pulse pulse-two"></span>
+        </div>
+        <div class="signal-strip">
+          <span><i></i> Address verified</span>
+          <span><i></i> Single route</span>
+          <span><i></i> Auto expiry</span>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="site-footer shell">
+      <p data-setting="footer">Access is bound to this IP. Reconnect here if your address changes.</p>
+      <p>GATEKEEPER <span>•</span> PRIVATE NETWORK ACCESS</p>
+    </footer>
+  </body>
+</html>
