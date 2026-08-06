@@ -80,7 +80,15 @@ async function loadPublicState() {
     const data = await response.json();
     applySettings(data.settings);
     document.querySelector("#detected-ip").textContent = data.visitor.ip;
-    if (data.visitor.active) showReceipt(data.visitor.active, data.visitor.ip);
+    if (data.visitor.blocked) {
+      submitButton.disabled = true;
+      submitButton.querySelector("span").textContent = "IP address blocked";
+      captchaFrame.textContent = "Access unavailable";
+      setMessage("This IP address is blocked from requesting server access.");
+    } else if (data.visitor.active) {
+      showReceipt(data.visitor.active, data.visitor.ip);
+    }
+    return data;
   } catch (error) {
     document.querySelector("#detected-ip").textContent = "Unavailable";
     setMessage(error.message);
@@ -154,5 +162,9 @@ document.querySelector("#receipt-reset").addEventListener("click", () => {
   receipt.hidden = true;
 });
 
-loadPublicState();
-loadCaptcha();
+async function initialize() {
+  const data = await loadPublicState();
+  if (!data?.visitor.blocked) await loadCaptcha();
+}
+
+initialize();
