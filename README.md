@@ -12,6 +12,10 @@ The public gateway and admin console use plain HTML, CSS and JavaScript. Server 
 - Automatic firewall rule expiry
 - Individual whitelist revocation
 - Guarded clear-all whitelist control
+- Whitelister enable and disable control
+- Exact IPv4 and IPv6 blacklist with automatic active-route revocation
+- Searchable Windows Firewall log analyzer with plain-language summaries
+- Log filters for port, IP address, application and verdict
 - Editable server name, status, headline, body, footer, logo and accent color
 - Configurable whitelist duration, game ports, protocols and capacity
 - Request pause control
@@ -58,6 +62,11 @@ The `.env` file supports these settings:
 | --- | --- | --- |
 | `PORT` | `8787` | Local HTTP port used by the web server |
 | `FIREWALL_MODE` | `dry-run` | Use `dry-run` for testing or `live` for Windows Firewall changes |
+| `FIREWALL_LOG_SOURCE` | `auto` | Prefer Security events then fall back to the text log. Use `eventlog` or `file` to force one source |
+| `FIREWALL_LOG_PATH` | Windows firewall log | Text log location used in file mode or as the automatic fallback |
+| `FIREWALL_LOG_MAX_EVENTS` | `2500` | Maximum recent Security events loaded per analyzer refresh |
+| `FIREWALL_LOG_HOURS` | `24` | Security event lookback period in hours |
+| `FIREWALL_LOG_MAX_BYTES` | `8388608` | Maximum number of bytes read from the end of the text log |
 | `TRUST_PROXY` | `false` | Trust one directly connected reverse proxy for the client IP |
 | `ADMIN_USERNAME` | `admin` | Username created during the first database setup |
 | `ADMIN_PASSWORD` | sample value | Password created during the first database setup |
@@ -68,6 +77,11 @@ Example:
 ```dotenv
 PORT=8787
 FIREWALL_MODE=dry-run
+FIREWALL_LOG_SOURCE=auto
+FIREWALL_LOG_PATH=C:\Windows\System32\LogFiles\Firewall\pfirewall.log
+FIREWALL_LOG_MAX_EVENTS=2500
+FIREWALL_LOG_HOURS=24
+FIREWALL_LOG_MAX_BYTES=8388608
 TRUST_PROXY=false
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=use-a-long-unique-password-here
@@ -115,6 +129,25 @@ Gatekeeper-a1b2c3d4-e5f-UDP
 
 Each rule allows only the detected player IP and configured local game ports. Expiry, individual revoke and clear-all remove the matching rules.
 
+## Enable firewall log analysis
+
+Run the supplied setup script once from Administrator PowerShell:
+
+```powershell
+PowerShell -ExecutionPolicy Bypass -File .\scripts\enable-firewall-logging.ps1
+```
+
+The script enables:
+
+- Allowed and blocked traffic in the standard Windows Firewall text log
+- Windows Security events for Filtering Platform connections and packet drops
+
+Restart Gatekeeper after enabling the logs. Open **Firewall logs** in the admin console to search recent events by either source or destination IP, either port, application name, keyword and allow or block verdict.
+
+Automatic source mode prefers Windows Security events because they include the responsible application. It falls back to `pfirewall.log` when Security events are unavailable. The standard text log usually does not record application names so application filtering is most useful with the Security event source.
+
+Gatekeeper limits each query by event count, time range and text-log bytes. Adjust the `FIREWALL_LOG_*` settings if your server has more traffic. Large values can make each analyzer refresh slower.
+
 ## Configure the landing page and game rules
 
 Sign in at `/admin` then use:
@@ -122,6 +155,8 @@ Sign in at `/admin` then use:
 - **Landing page** to edit the server name, online status, headline, body, footer, accent color and logo
 - **Network settings** to edit the whitelist duration, game ports, protocols, active-route capacity and request availability
 - **Whitelist records** to inspect or revoke player IPs
+- **IP blacklist** to block an exact IPv4 or IPv6 address and revoke its current route
+- **Firewall logs** to understand allowed or blocked traffic and search it by port, IP or application
 - **Security** to change the admin password and inspect recent audit events
 
 Port values can be individual ports or ranges:
@@ -207,7 +242,7 @@ Run the integration test suite:
 npm.cmd test
 ```
 
-The suite uses an isolated temporary database and dry-run firewall mode. It tests CAPTCHA verification, whitelist creation, admin login, settings updates and clear-all revocation.
+The suite uses an isolated temporary database, sample firewall logs and dry-run firewall mode. It tests CAPTCHA verification, whitelist creation, blacklist enforcement, whitelister toggling, log search, admin login, settings updates and clear-all revocation.
 
 ## Troubleshooting
 
@@ -217,6 +252,13 @@ The suite uses an isolated temporary database and dry-run firewall mode. It test
 - Confirm PowerShell was opened as Administrator.
 - Confirm the Windows Defender Firewall service is running.
 - Check the audit trail in the admin console.
+
+### Firewall log analyzer is unavailable
+
+- Run `scripts\enable-firewall-logging.ps1` from Administrator PowerShell.
+- Restart Gatekeeper after enabling the audit settings.
+- Confirm the Gatekeeper process can read the Windows Security event log.
+- Set `FIREWALL_LOG_SOURCE=file` to use only `pfirewall.log`.
 
 ### The detected IP is the proxy address
 
@@ -237,6 +279,8 @@ Values from `.env` create the first account only. Use the existing password or t
 ```text
 public/                 Plain HTML, CSS and browser JavaScript
 scripts/firewall.ps1    Validated Windows Firewall operations
+scripts/enable-firewall-logging.ps1
+scripts/read-firewall-events.ps1
 scripts/start-gatekeeper.ps1
 server.js               HTTP API, security controls and SQLite logic
 tests/server.test.js    Integration test suite

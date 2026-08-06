@@ -44,6 +44,8 @@
           <a href="#landing-editor"><span>✦</span> Landing page</a>
           <a href="#network"><span>⌬</span> Network rules</a>
           <a href="#whitelists"><span>◎</span> Whitelists</a>
+          <a href="#blacklist"><span>⊘</span> IP blacklist</a>
+          <a href="#firewall-logs"><span>≋</span> Firewall logs</a>
           <a href="#security"><span>◇</span> Security</a>
         </nav>
         <div class="sidebar-bottom">
@@ -71,10 +73,16 @@
             <div><span class="step-label">SYSTEM PULSE</span><h2>Today at a glance</h2></div>
             <button class="refresh-button" id="refresh-overview" type="button">Refresh <span>↻</span></button>
           </div>
+          <div class="engine-control" id="engine-control">
+            <span class="engine-indicator" aria-hidden="true"></span>
+            <div><strong id="engine-status">Whitelister enabled</strong><small id="engine-description">New player requests are being accepted.</small></div>
+            <button class="secondary-button" id="engine-toggle" type="button">Disable whitelister</button>
+          </div>
           <div class="stats-grid">
             <article class="stat-card stat-featured"><span>ACTIVE ROUTES</span><strong id="stat-active">0</strong><small>currently allowed</small></article>
             <article class="stat-card"><span>ADDED TODAY</span><strong id="stat-today">0</strong><small>new whitelist entries</small></article>
             <article class="stat-card"><span>EXPIRING SOON</span><strong id="stat-expiring">0</strong><small>within 30 minutes</small></article>
+            <article class="stat-card"><span>BLACKLISTED IPS</span><strong id="stat-blacklisted">0</strong><small>blocked from access</small></article>
             <article class="stat-card"><span>FIREWALL MODE</span><strong class="mode-value" id="stat-mode">-</strong><small id="mode-description">checking host</small></article>
           </div>
         </section>
@@ -142,6 +150,63 @@
             <input id="clear-confirmation" autocomplete="off">
             <button class="danger-button" id="confirm-clear" type="button">Remove every route</button>
             <button class="secondary-button" id="cancel-clear" type="button">Cancel</button>
+          </div>
+        </section>
+
+        <section id="blacklist" class="admin-section panel-section table-section">
+          <div class="section-heading">
+            <div><span class="step-label">DENIED ADDRESSES</span><h2>IP blacklist</h2></div>
+            <span id="blacklist-count" class="record-count">0 RECORDS</span>
+          </div>
+          <p class="section-copy">Blacklisted addresses cannot create new whitelist requests. Adding an address also revokes any active route for that IP.</p>
+          <form id="blacklist-form" class="blacklist-form">
+            <label><span class="field-label">IP address</span><input name="ip" placeholder="203.0.113.25" autocomplete="off" required></label>
+            <label><span class="field-label">Reason or note</span><input name="note" maxlength="240" placeholder="Repeated abuse or ban reference"></label>
+            <button class="danger-button" type="submit">Add to blacklist</button>
+          </form>
+          <div class="table-wrap blacklist-table-wrap">
+            <table>
+              <thead><tr><th>IP address</th><th>Reason</th><th>Added by</th><th>Added</th><th><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody id="blacklist-rows"></tbody>
+            </table>
+            <div class="empty-state" id="blacklist-empty" hidden><span>⊘</span><strong>No blacklisted addresses</strong><p>Denied IP addresses will appear here.</p></div>
+          </div>
+        </section>
+
+        <section id="firewall-logs" class="admin-section panel-section log-section">
+          <div class="section-heading">
+            <div><span class="step-label">NETWORK ACTIVITY</span><h2>Firewall log analyzer</h2></div>
+            <button class="refresh-button" id="refresh-logs" type="button">Refresh logs <span>↻</span></button>
+          </div>
+          <p class="section-copy">Translate Windows Firewall events into readable connection summaries. Search by either endpoint when filtering by IP or port.</p>
+          <form id="log-filter-form" class="log-filters">
+            <label><span class="field-label">IP address</span><input name="ip" placeholder="203.0.113"></label>
+            <label><span class="field-label">Port</span><input name="port" inputmode="numeric" maxlength="5" placeholder="25565"></label>
+            <label><span class="field-label">Application</span><input name="application" placeholder="server.exe"></label>
+            <label><span class="field-label">Verdict</span><select name="action"><option value="">All traffic</option><option value="DROP">Blocked</option><option value="ALLOW">Allowed</option></select></label>
+            <label class="log-keyword"><span class="field-label">Keyword</span><input name="query" placeholder="TCP, inbound or destination"></label>
+            <div class="log-filter-actions"><button class="primary-button compact" type="submit"><span>Search logs</span><i>→</i></button><button class="secondary-button" id="clear-log-filters" type="button">Clear</button></div>
+          </form>
+
+          <div class="log-source" id="log-source">
+            <span class="engine-indicator" aria-hidden="true"></span>
+            <div><strong id="log-source-name">Checking Windows Firewall logs</strong><small id="log-source-detail">Please wait.</small></div>
+          </div>
+
+          <div class="log-stats">
+            <div><span>MATCHED</span><strong id="log-stat-matched">0</strong></div>
+            <div><span>BLOCKED</span><strong id="log-stat-blocked">0</strong></div>
+            <div><span>ALLOWED</span><strong id="log-stat-allowed">0</strong></div>
+            <div><span>SCANNED</span><strong id="log-stat-scanned">0</strong></div>
+          </div>
+
+          <div class="log-insights" id="log-insights"></div>
+          <div class="table-wrap log-table-wrap">
+            <table>
+              <thead><tr><th>Time</th><th>Verdict</th><th>Connection summary</th><th>Application</th><th>Direction</th></tr></thead>
+              <tbody id="firewall-log-rows"></tbody>
+            </table>
+            <div class="empty-state" id="firewall-log-empty" hidden><span>≋</span><strong>No matching firewall events</strong><p>Adjust the filters or enable Windows Firewall logging.</p></div>
           </div>
         </section>
 

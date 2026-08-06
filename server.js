@@ -15,6 +15,19 @@ const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 const DB_PATH = path.resolve(process.env.DB_PATH || path.join(DATA_DIR, "whitelister.db"));
 const PORT = Number.parseInt(process.env.PORT || "8787", 10);
 const FIREWALL_MODE = process.env.FIREWALL_MODE === "live" ? "live" : "dry-run";
+const FIREWALL_LOG_SOURCE = ["auto", "eventlog", "file"].includes(process.env.FIREWALL_LOG_SOURCE)
+  ? process.env.FIREWALL_LOG_SOURCE
+  : "auto";
+const FIREWALL_LOG_PATH = path.resolve(process.env.FIREWALL_LOG_PATH || path.join(
+  process.env.SystemRoot || "C:\\Windows",
+  "System32",
+  "LogFiles",
+  "Firewall",
+  "pfirewall.log",
+));
+const FIREWALL_LOG_MAX_EVENTS = Math.max(100, Math.min(10_000, Number(process.env.FIREWALL_LOG_MAX_EVENTS) || 2500));
+const FIREWALL_LOG_HOURS = Math.max(1, Math.min(720, Number(process.env.FIREWALL_LOG_HOURS) || 24));
+const FIREWALL_LOG_MAX_BYTES = Math.max(1_048_576, Math.min(32 * 1_048_576, Number(process.env.FIREWALL_LOG_MAX_BYTES) || 8 * 1_048_576));
 const CAPTCHA_SECRET = process.env.CAPTCHA_SECRET || crypto.randomBytes(32).toString("hex");
 const SESSION_COOKIE = "gatekeeper_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -69,6 +82,14 @@ db.exec(`
     revoked_reason TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS blacklisted_ips (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip TEXT NOT NULL UNIQUE,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event TEXT NOT NULL,
@@ -86,6 +107,9 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_audit_created
   ON audit_log(created_at DESC);
+
+  CREATE INDEX IF NOT EXISTS idx_blacklisted_created
+  ON blacklisted_ips(created_at DESC);
 `);
 db.pragma("optimize");
 
@@ -181,7 +205,10 @@ function normalizeIp(raw) {
   if (value.startsWith("::ffff:")) value = value.slice(7);
   const zoneIndex = value.indexOf("%");
   if (zoneIndex !== -1) value = value.slice(0, zoneIndex);
-  return net.isIP(value) ? value : null;
+  const version = net.isIP(value);
+  if (version === 4) return value;
+  if (version === 6) return new URL(`http://[${value}]/`).hostname.slice(1, -1);
+  return null;
 }
 
 function requestIp(req) {
@@ -283,6 +310,260 @@ function cleanupExpired() {
 cleanupExpired();
 const cleanupTimer = setInterval(cleanupExpired, 30_000);
 cleanupTimer.unref();
+
+const defaultFirewallFields = [
+  "date",
+  "time",
+  "action",
+  "protocol",
+  "src-ip",
+  "dst-ip",
+  "src-port",
+  "dst-port",
+  "size",
+  "tcpflags",
+  "tcpsyn",
+  "tcpack",
+  "tcpwin",
+  "icmptype",
+  "icmpcode",
+  "info",
+  "path",
+];
+
+function displayEndpoint(address, port) {
+  const host = address && address !== "-" ? address : "unknown address";
+  const displayedHost = net.isIP(host) === 6 ? `[${host}]` : host;
+  return port && port !== "-" ? `${displayedHost}:${port}` : displayedHost;
+}
+
+function protocolName(value) {
+  const normalized = String(value || "").toUpperCase();
+  if (normalized === "6") return "TCP";
+  if (normalized === "17") return "UDP";
+  if (normalized === "1") return "ICMP";
+  if (normalized === "58") return "ICMPv6";
+  return normalized && normalized !== "-" ? normalized : "UNKNOWN";
+}
+
+function normalizeFirewallEntry(record, index, source) {
+  const actionValue = String(record.action || record.Action || "UNKNOWN").toUpperCase();
+  const action = actionValue === "ALLOW" || actionValue === "ALLOWED" ? "ALLOW"
+    : actionValue === "DROP" || actionValue === "BLOCK" || actionValue === "BLOCKED" ? "DROP"
+      : actionValue;
+  const protocol = protocolName(record.protocol || record.Protocol);
+  const sourceIp = String(record.sourceIp || record["src-ip"] || record.SourceAddress || "-");
+  const destinationIp = String(record.destinationIp || record["dst-ip"] || record.DestAddress || "-");
+  const sourcePort = String(record.sourcePort || record["src-port"] || record.SourcePort || "-");
+  const destinationPort = String(record.destinationPort || record["dst-port"] || record.DestPort || "-");
+  const rawApplication = String(record.application || record.Application || "-");
+  const legacyPath = String(record.path || "-");
+  const applicationPath = rawApplication !== "-"
+    ? rawApplication
+    : !["-", "RECEIVE", "SEND"].includes(legacyPath.toUpperCase()) ? legacyPath : "-";
+  const application = applicationPath === "-" ? "Not recorded" : path.win32.basename(applicationPath);
+  const directionValue = String(record.direction || record.Direction || legacyPath || "-").toUpperCase();
+  const direction = ["INBOUND", "RECEIVE", "%%14592"].includes(directionValue) ? "Inbound"
+    : ["OUTBOUND", "SEND", "%%14593"].includes(directionValue) ? "Outbound" : "Unknown";
+  const rawTimestamp = record.timestamp || record.TimeCreated || `${record.date || ""}T${record.time || ""}`;
+  const parsedTimestamp = typeof rawTimestamp === "number" ? rawTimestamp : Date.parse(rawTimestamp);
+  const timestamp = Number.isFinite(parsedTimestamp) ? parsedTimestamp : Date.now();
+  const verdict = action === "ALLOW" ? "Allowed" : action === "DROP" ? "Blocked" : "Observed";
+  const sourceEndpoint = displayEndpoint(sourceIp, sourcePort);
+  const destinationEndpoint = displayEndpoint(destinationIp, destinationPort);
+  const applicationText = application === "Not recorded" ? "" : ` for ${application}`;
+  const summary = `${verdict} ${protocol} traffic from ${sourceEndpoint} to ${destinationEndpoint}${applicationText}.`;
+  const explanation = action === "ALLOW"
+    ? "The connection matched a Windows Firewall allow rule."
+    : action === "DROP"
+      ? "Windows Firewall rejected the connection before it reached the destination."
+      : "Windows recorded this network event without a recognized allow or block verdict.";
+  const fingerprint = crypto.createHash("sha1").update(`${timestamp}:${index}:${sourceIp}:${destinationIp}:${sourcePort}:${destinationPort}`).digest("hex").slice(0, 12);
+
+  return {
+    id: fingerprint,
+    timestamp,
+    action,
+    verdict,
+    protocol,
+    direction,
+    sourceIp,
+    sourcePort,
+    destinationIp,
+    destinationPort,
+    application,
+    applicationPath,
+    summary,
+    explanation,
+    source,
+  };
+}
+
+function readFirewallTextLog() {
+  if (!fs.existsSync(FIREWALL_LOG_PATH)) {
+    return {
+      available: false,
+      source: "file",
+      sourceLabel: "Windows Firewall text log",
+      path: FIREWALL_LOG_PATH,
+      error: "The Windows Firewall text log was not found. Enable logging with scripts/enable-firewall-logging.ps1.",
+      entries: [],
+    };
+  }
+
+  const stats = fs.statSync(FIREWALL_LOG_PATH);
+  const descriptor = fs.openSync(FIREWALL_LOG_PATH, "r");
+  try {
+    const headLength = Math.min(stats.size, 65_536);
+    const headBuffer = Buffer.alloc(headLength);
+    fs.readSync(descriptor, headBuffer, 0, headLength, 0);
+    const head = headBuffer.toString("utf8");
+    const fieldsLine = head.split(/\r?\n/).find((line) => line.startsWith("#Fields:"));
+    const fields = fieldsLine
+      ? fieldsLine.slice("#Fields:".length).trim().split(/\s+/)
+      : defaultFirewallFields;
+
+    const start = Math.max(0, stats.size - FIREWALL_LOG_MAX_BYTES);
+    const tailLength = stats.size - start;
+    const tailBuffer = Buffer.alloc(tailLength);
+    fs.readSync(descriptor, tailBuffer, 0, tailLength, start);
+    let content = tailBuffer.toString("utf8");
+    if (start > 0) content = content.slice(Math.max(0, content.indexOf("\n") + 1));
+
+    const records = [];
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const values = trimmed.split(/\s+/);
+      const raw = {};
+      fields.forEach((field, index) => {
+        raw[field] = index === fields.length - 1 && values.length > fields.length
+          ? values.slice(index).join(" ")
+          : values[index] || "-";
+      });
+      records.push(raw);
+    }
+
+    return {
+      available: true,
+      source: "file",
+      sourceLabel: "Windows Firewall text log",
+      path: FIREWALL_LOG_PATH,
+      size: stats.size,
+      lastModified: stats.mtimeMs,
+      truncated: start > 0,
+      entries: records.map((record, index) => normalizeFirewallEntry(record, index, "file")).reverse(),
+    };
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+function readFirewallEventLog() {
+  if (process.platform !== "win32") throw new Error("Windows Security events are available only on Windows.");
+  const result = spawnSync("powershell.exe", [
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    path.join(ROOT, "scripts", "read-firewall-events.ps1"),
+    "-MaxEvents",
+    String(FIREWALL_LOG_MAX_EVENTS),
+    "-Hours",
+    String(FIREWALL_LOG_HOURS),
+  ], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 20_000,
+    maxBuffer: 12 * 1_048_576,
+  });
+  if (result.status !== 0) {
+    throw new Error((result.stderr || result.stdout || "Windows Security event query failed").trim().slice(0, 500));
+  }
+  const parsed = JSON.parse(result.stdout.trim() || "[]");
+  const records = Array.isArray(parsed) ? parsed : [parsed];
+  return {
+    available: true,
+    source: "eventlog",
+    sourceLabel: "Windows Security firewall events",
+    path: "Windows Security event log",
+    lastModified: Date.now(),
+    truncated: records.length >= FIREWALL_LOG_MAX_EVENTS,
+    entries: records.map((record, index) => normalizeFirewallEntry(record, index, "eventlog")),
+  };
+}
+
+function readConfiguredFirewallLogs() {
+  if (FIREWALL_LOG_SOURCE === "file") return readFirewallTextLog();
+  if (FIREWALL_LOG_SOURCE === "eventlog") {
+    try {
+      return readFirewallEventLog();
+    } catch (error) {
+      return {
+        available: false,
+        source: "eventlog",
+        sourceLabel: "Windows Security firewall events",
+        path: "Windows Security event log",
+        error: error.message,
+        entries: [],
+      };
+    }
+  }
+
+  if (process.platform === "win32") {
+    try {
+      const events = readFirewallEventLog();
+      if (events.entries.length) return events;
+    } catch {}
+  }
+  return readFirewallTextLog();
+}
+
+let firewallLogCache = { expiresAt: 0, value: null };
+function loadFirewallLogs(force = false) {
+  if (!force && firewallLogCache.value && firewallLogCache.expiresAt > Date.now()) {
+    return firewallLogCache.value;
+  }
+  const value = readConfiguredFirewallLogs();
+  firewallLogCache = { value, expiresAt: Date.now() + 10_000 };
+  return value;
+}
+
+function topValues(entries, field, limit = 5) {
+  const counts = new Map();
+  for (const entry of entries) {
+    const value = entry[field];
+    if (!value || value === "-" || value === "Not recorded") continue;
+    counts.set(value, (counts.get(value) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, limit)
+    .map(([value, count]) => ({ value, count }));
+}
+
+function filterFirewallLogs(entries, filters) {
+  const query = String(filters.query || "").trim().toLowerCase().slice(0, 120);
+  const ip = String(filters.ip || "").trim().toLowerCase().slice(0, 64);
+  const port = String(filters.port || "").trim().slice(0, 5);
+  const application = String(filters.application || "").trim().toLowerCase().slice(0, 160);
+  const action = ["ALLOW", "DROP"].includes(String(filters.action || "").toUpperCase())
+    ? String(filters.action).toUpperCase()
+    : "";
+
+  return entries.filter((entry) => {
+    if (ip && !entry.sourceIp.toLowerCase().includes(ip) && !entry.destinationIp.toLowerCase().includes(ip)) return false;
+    if (port && entry.sourcePort !== port && entry.destinationPort !== port) return false;
+    if (application && !entry.application.toLowerCase().includes(application) && !entry.applicationPath.toLowerCase().includes(application)) return false;
+    if (action && entry.action !== action) return false;
+    if (query) {
+      const haystack = [entry.summary, entry.explanation, entry.direction, entry.applicationPath].join(" ").toLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
+  });
+}
 
 const digitSegments = {
   0: ["a", "b", "c", "d", "e", "f"],
@@ -422,6 +703,7 @@ app.get("/api/public", (req, res) => {
     SELECT id, created_at, expires_at FROM whitelists
     WHERE ip = ? AND status = 'active' AND expires_at > ?
   `).get(ip, Date.now());
+  const blocked = db.prepare("SELECT id FROM blacklisted_ips WHERE ip = ?").get(ip);
   res.json({
     settings: {
       serverName: settings.server_name,
@@ -434,11 +716,15 @@ app.get("/api/public", (req, res) => {
       durationMinutes: Number(settings.whitelist_duration_minutes),
       enabled: settings.whitelisting_enabled === "true",
     },
-    visitor: { ip, active: active || null },
+    visitor: { ip, active: active || null, blocked: Boolean(blocked) },
   });
 });
 
 app.post("/api/captcha", rateLimit("captcha", 12, 5 * 60_000), async (req, res) => {
+  const ip = requestIp(req);
+  if (db.prepare("SELECT id FROM blacklisted_ips WHERE ip = ?").get(ip)) {
+    return res.status(403).json({ error: "This IP address is blocked from requesting server access." });
+  }
   const answer = process.env.NODE_ENV === "test" && /^\d{5}$/.test(process.env.CAPTCHA_TEST_ANSWER || "")
     ? process.env.CAPTCHA_TEST_ANSWER
     : Array.from({ length: 5 }, () => crypto.randomInt(0, 10)).join("");
@@ -448,7 +734,7 @@ app.post("/api/captcha", rateLimit("captcha", 12, 5 * 60_000), async (req, res) 
   db.prepare(`
     INSERT INTO captcha_challenges (id, answer_hash, ip_hash, created_at, expires_at)
     VALUES (?, ?, ?, ?, ?)
-  `).run(id, answerHash, ipFingerprint(requestIp(req)), now, now + 120_000);
+  `).run(id, answerHash, ipFingerprint(ip), now, now + 120_000);
   const png = await sharp(Buffer.from(renderCaptcha(answer))).png({ compressionLevel: 9 }).toBuffer();
   res.json({ id, image: `data:image/png;base64,${png.toString("base64")}`, expiresInSeconds: 120 });
 });
@@ -462,6 +748,10 @@ app.post("/api/whitelist", rateLimit("whitelist", 8, 10 * 60_000), (req, res) =>
   if (req.body?.website) return res.status(400).json({ error: "Request rejected." });
 
   const ip = requestIp(req);
+  if (db.prepare("SELECT id FROM blacklisted_ips WHERE ip = ?").get(ip)) {
+    audit("blacklisted_request_blocked", "public", ip);
+    return res.status(403).json({ error: "This IP address is blocked from requesting server access." });
+  }
   const captchaId = String(req.body?.captchaId || "");
   const captchaAnswer = String(req.body?.captchaAnswer || "").trim();
   const nickname = String(req.body?.nickname || "Player").trim();
@@ -578,12 +868,14 @@ app.get("/api/admin/overview", requireAdmin, (req, res) => {
   const dayStart = new Date().setHours(0, 0, 0, 0);
   const stats = {
     active: db.prepare("SELECT COUNT(*) AS count FROM whitelists WHERE status = 'active'").get().count,
+    blacklisted: db.prepare("SELECT COUNT(*) AS count FROM blacklisted_ips").get().count,
     addedToday: db.prepare("SELECT COUNT(*) AS count FROM whitelists WHERE created_at >= ?").get(dayStart).count,
     expiringSoon: db.prepare(`
       SELECT COUNT(*) AS count FROM whitelists
       WHERE status = 'active' AND expires_at BETWEEN ? AND ?
     `).get(now, now + 30 * 60_000).count,
     firewallMode: FIREWALL_MODE,
+    whitelisterEnabled: getSettings().whitelisting_enabled === "true",
   };
   const whitelists = db.prepare(`
     SELECT id, ip, nickname, created_at AS createdAt, expires_at AS expiresAt, status,
@@ -594,7 +886,57 @@ app.get("/api/admin/overview", requireAdmin, (req, res) => {
     SELECT id, event, actor, ip, detail, created_at AS createdAt
     FROM audit_log ORDER BY created_at DESC LIMIT 40
   `).all().map((row) => ({ ...row, detail: JSON.parse(row.detail) }));
-  res.json({ settings: getSettings(), stats, whitelists, audit: auditRows });
+  const blacklisted = db.prepare(`
+    SELECT id, ip, note, created_by AS createdBy, created_at AS createdAt
+    FROM blacklisted_ips ORDER BY created_at DESC LIMIT 500
+  `).all();
+  res.json({ settings: getSettings(), stats, whitelists, blacklisted, audit: auditRows });
+});
+
+app.get("/api/admin/firewall-logs", requireAdmin, (req, res) => {
+  const logs = loadFirewallLogs(req.query.refresh === "1");
+  if (!logs.available) {
+    return res.json({
+      meta: {
+        available: false,
+        source: logs.source,
+        sourceLabel: logs.sourceLabel,
+        path: logs.path,
+        error: logs.error,
+      },
+      stats: { matched: 0, scanned: 0, allowed: 0, blocked: 0, topIps: [], topPorts: [], topApplications: [] },
+      entries: [],
+    });
+  }
+
+  const filtered = filterFirewallLogs(logs.entries, req.query);
+  const limit = Math.max(10, Math.min(500, Number(req.query.limit) || 150));
+  const portValues = filtered.flatMap((entry) => [entry.destinationPort, entry.sourcePort])
+    .filter((value) => value && value !== "-")
+    .map((value) => ({ port: value }));
+  const portCounts = topValues(portValues, "port");
+  res.json({
+    meta: {
+      available: true,
+      source: logs.source,
+      sourceLabel: logs.sourceLabel,
+      path: logs.path,
+      size: logs.size || null,
+      lastModified: logs.lastModified,
+      truncated: logs.truncated,
+      returned: Math.min(limit, filtered.length),
+    },
+    stats: {
+      matched: filtered.length,
+      scanned: logs.entries.length,
+      allowed: filtered.filter((entry) => entry.action === "ALLOW").length,
+      blocked: filtered.filter((entry) => entry.action === "DROP").length,
+      topIps: topValues(filtered, "sourceIp"),
+      topPorts: portCounts.map(({ value, count }) => ({ value, count })),
+      topApplications: topValues(filtered, "application"),
+    },
+    entries: filtered.slice(0, limit),
+  });
 });
 
 const textLimits = {
@@ -654,6 +996,43 @@ app.put("/api/admin/settings", requireAdmin, requireCsrf, (req, res) => {
   applyUpdates();
   audit("settings_updated", req.admin.username, requestIp(req), { keys: Object.keys(updates) });
   res.json({ settings: getSettings() });
+});
+
+app.post("/api/admin/blacklist", requireAdmin, requireCsrf, (req, res) => {
+  const ip = normalizeIp(req.body?.ip);
+  const note = String(req.body?.note || "").trim();
+  if (!ip) return res.status(400).json({ error: "Enter a valid IPv4 or IPv6 address." });
+  if (note.length > 240) return res.status(400).json({ error: "Blacklist note must be 240 characters or fewer." });
+
+  const now = Date.now();
+  db.prepare(`
+    INSERT INTO blacklisted_ips (ip, note, created_by, created_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(ip) DO UPDATE SET note = excluded.note, created_by = excluded.created_by, created_at = excluded.created_at
+  `).run(ip, note, req.admin.username, now);
+
+  const active = db.prepare("SELECT * FROM whitelists WHERE ip = ? AND status = 'active'").all(ip);
+  const failures = [];
+  for (const record of active) {
+    const result = revokeWhitelist(record, "ip_blacklisted", req.admin.username, requestIp(req));
+    if (!result.ok) failures.push({ id: record.id, error: result.error });
+  }
+  audit("ip_blacklisted", req.admin.username, requestIp(req), { targetIp: ip, note, revoked: active.length - failures.length, failures: failures.length });
+  const entry = db.prepare(`
+    SELECT id, ip, note, created_by AS createdBy, created_at AS createdAt
+    FROM blacklisted_ips WHERE ip = ?
+  `).get(ip);
+  res.status(failures.length ? 207 : 201).json({ entry, revoked: active.length - failures.length, failures });
+});
+
+app.delete("/api/admin/blacklist/:id", requireAdmin, requireCsrf, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: "Invalid blacklist record." });
+  const entry = db.prepare("SELECT * FROM blacklisted_ips WHERE id = ?").get(id);
+  if (!entry) return res.status(404).json({ error: "Blacklist record not found." });
+  db.prepare("DELETE FROM blacklisted_ips WHERE id = ?").run(id);
+  audit("ip_unblocked", req.admin.username, requestIp(req), { targetIp: entry.ip });
+  res.status(204).end();
 });
 
 app.post("/api/admin/logo", requireAdmin, requireCsrf, upload.single("logo"), (req, res) => {
